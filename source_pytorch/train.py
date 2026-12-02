@@ -4,12 +4,18 @@ import torch.optim
 from dataclasses import dataclass, asdict
 import copy
 from pathlib import Path
+import time
 
 from model import NN_Model, ModelArgs
 from device import device
 from data import data_loading
 
-device_selection = device()
+set_device = device()
+
+def cuda_sync(device):
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
 
 # Directory logic
 MODELS_DIRECTORY_PATH = Path(__file__).resolve().parent.parent / "models_data_storage"
@@ -43,9 +49,15 @@ hp = Hyperparams()
 torch.manual_seed(hp.seed)
 
 train_images, train_labels, validation_images, validation_labels, test_images, test_labels = data_loading(hp.validation_size, hp.seed)
+train_images = train_images.to(set_device)
+train_labels = train_labels.to(set_device)
+validation_images = validation_images.to(set_device)
+validation_labels = validation_labels.to(set_device)
+test_images = test_images.to(set_device)
+test_labels = test_labels.to(set_device)
 
 args = ModelArgs()
-model = NN_Model(args)
+model = NN_Model(args).to(set_device)
 
 loss_fn = torch.nn.CrossEntropyLoss()
 optimizer = torch.optim.SGD(params=model.parameters() ,lr=hp.learning_rate)
@@ -60,10 +72,13 @@ best_accuracy = -1
 best_epoch = None
 best_weights = None
 
+cuda_sync(set_device)
+start_1 = time.perf_counter()
+
 # Training loop
 for epoch in range(hp.epochs):
     model.train()
-    order = torch.randperm(len(train_images))
+    order = torch.randperm(len(train_images), device=set_device)
 
     batches_train_loss = 0
     iterat = 0 
@@ -109,6 +124,12 @@ for epoch in range(hp.epochs):
         validation_loss_values.append(validation_loss.item())
         mean_predicted_values.append(mean_predicted)
         print(f"Epoch: {epoch}, Fraction of correctly predictied digits: {mean_predicted_values[-1]:.3f} Batch avg loss: {batch_loss_values[-1]:.3f}, Train epoch loss: {train_loss_values[-1]:.3f}, Validation loss: {validation_loss_values[-1]:.3f}")
+
+cuda_sync(set_device)
+end_1 = time.perf_counter()
+print(end_1 - start_1)
+# CPU: ~3.33s & 3.37s for 5 epochs
+# GPU: ~4.72s & 4.86s for 5 epochs
 
 model.load_state_dict(best_weights)
 model.eval()
